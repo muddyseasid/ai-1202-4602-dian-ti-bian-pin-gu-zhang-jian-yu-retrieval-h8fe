@@ -1,0 +1,68 @@
+{
+  "service": "elevcode",
+  "title": "电梯变频故障简语检索",
+  "actor": "楼宇电梯维保技师",
+  "mode": "lexicon",
+  "http": {
+    "host": "0.0.0.0",
+    "port": 18241,
+    "endpoint": "/api/v1/faults"
+  },
+  "storage": {
+    "engine": "sqlite3-wal",
+    "env_var": "ELEVCODE_DB_PATH",
+    "default_path": "data/elevcode_ledger.sqlite3"
+  },
+  "domain_schema": {
+    "zone_field": "drive_series",
+    "metric_name": "inverter_temp_c",
+    "metric_unit": "degC",
+    "alt_unit": "mdegC",
+    "alt_scale": 0.001,
+    "result_field": "manual_entries"
+  },
+  "modules": [
+    {
+      "id": "M1",
+      "package": "fault_glossary",
+      "title": "故障简语规范与偏移",
+      "entry": "glossary"
+    },
+    {
+      "id": "M2",
+      "package": "manual_ledger",
+      "title": "维保手册增量与回滚",
+      "entry": "stage/publish/restore"
+    },
+    {
+      "id": "M3",
+      "package": "hoist_safety_filter",
+      "title": "梯型安全准入过滤",
+      "entry": "restrictions"
+    },
+    {
+      "id": "M4",
+      "package": "code_retriever",
+      "title": "故障码前缀与全文召回",
+      "entry": "faults"
+    },
+    {
+      "id": "M5",
+      "package": "sensor_drift_store",
+      "title": "变频温漂双时点特征",
+      "entry": "telemetry"
+    },
+    {
+      "id": "M6",
+      "package": "triage_sorter",
+      "title": "排查条目严重度编排",
+      "entry": "faults"
+    },
+    {
+      "id": "M7",
+      "package": "dispatch_trace",
+      "title": "派修回执与版本失效",
+      "entry": "receipt/feedback"
+    }
+  ]
+}

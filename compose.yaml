@@ -1,0 +1,23 @@
+services:
+  elevcode-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${ELEVCODE_PORT:-18241}:18241"
+    environment:
+      ELEVCODE_DB_PATH: /app/data/elevcode_ledger.sqlite3
+      ELEVCODE_PORT: "18241"
+      PYTHONPATH: /app/src
+    volumes:
+      - elevcode_data:/app/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:18241/healthz', timeout=2); assert r.status == 200"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    restart: unless-stopped
+
+volumes:
+  elevcode_data:

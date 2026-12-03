@@ -1,0 +1,186 @@
+{
+  "service": "elevcode",
+  "domain_label": "楼宇电梯维保",
+  "seeded_at": "2026-12-01T00:00:00Z",
+  "lexicon": [
+    {
+      "rule_id": "E-01",
+      "source": "母线欠压跳闸",
+      "canonical": "E041 直流母线欠压保护",
+      "priority": 24,
+      "equiv_group": "err-e041",
+      "eff_start": "2026-01-01T00:00:00Z",
+      "eff_end": "2027-01-01T00:00:00Z"
+    },
+    {
+      "rule_id": "E-02",
+      "source": "母线欠压跳闸",
+      "canonical": "E012 主回路接触器粘连",
+      "priority": 4,
+      "equiv_group": "err-e012",
+      "eff_start": "2026-01-01T00:00:00Z",
+      "eff_end": "2027-01-01T00:00:00Z"
+    },
+    {
+      "rule_id": "E-03",
+      "source": "溜梯编码器丢脉",
+      "canonical": "E058 旋转编码器断线检出",
+      "priority": 20,
+      "equiv_group": "err-e058",
+      "eff_start": "2026-01-01T00:00:00Z",
+      "eff_end": "2027-01-01T00:00:00Z"
+    },
+    {
+      "rule_id": "E-04",
+      "source": "门锁抖动急停",
+      "canonical": "E027 厅门安全回路瞬断",
+      "priority": 19,
+      "equiv_group": "err-e027",
+      "eff_start": "2026-01-01T00:00:00Z",
+      "eff_end": "2027-01-01T00:00:00Z"
+    }
+  ],
+  "items": [
+    {
+      "item_id": "ELV-201",
+      "title": "E041 直流母线欠压保护 整流桥排查",
+      "zone": "KONE-V3F",
+      "code": "E041-V3F",
+      "tags": [
+        "E041",
+        "直流母线欠压保护",
+        "整流桥",
+        "变频器"
+      ],
+      "base_metric": 54.0,
+      "base_score": 0.92,
+      "exposure_pos": 1,
+      "is_new": false,
+      "window_start": "2026-01-01T00:00:00Z",
+      "window_end": "2027-06-01T00:00:00Z"
+    },
+    {
+      "item_id": "ELV-202",
+      "title": "E058 旋转编码器断线检出 屏蔽层核查",
+      "zone": "OTIS-OVF",
+      "code": "E058-OVF",
+      "tags": [
+        "E058",
+        "旋转编码器断线检出",
+        "屏蔽层",
+        "变频器"
+      ],
+      "base_metric": 49.5,
+      "base_score": 0.88,
+      "exposure_pos": 2,
+      "is_new": false,
+      "window_start": "2026-01-01T00:00:00Z",
+      "window_end": "2027-06-01T00:00:00Z"
+    },
+    {
+      "item_id": "ELV-203",
+      "title": "E027 厅门安全回路瞬断 触点间隙调校",
+      "zone": "MITS-LEHY",
+      "code": "E027-LEHY",
+      "tags": [
+        "E027",
+        "厅门安全回路瞬断",
+        "触点",
+        "安全回路"
+      ],
+      "base_metric": 46.0,
+      "base_score": 0.85,
+      "exposure_pos": 3,
+      "is_new": true,
+      "window_start": "2026-01-01T00:00:00Z",
+      "window_end": "2027-06-01T00:00:00Z"
+    },
+    {
+      "item_id": "ELV-204",
+      "title": "E041 直流母线欠压保护 电容容值测验",
+      "zone": "OTIS-OVF",
+      "code": "E041-OVF",
+      "tags": [
+        "E041",
+        "直流母线欠压保护",
+        "母线电容",
+        "变频器"
+      ],
+      "base_metric": 58.2,
+      "base_score": 0.86,
+      "exposure_pos": 4,
+      "is_new": false,
+      "window_start": "2026-01-01T00:00:00Z",
+      "window_end": "2027-06-01T00:00:00Z"
+    },
+    {
+      "item_id": "ELV-205",
+      "title": "E041 直流母线欠压保护 废止短接旧法",
+      "zone": "KONE-V3F",
+      "code": "E041-BAN",
+      "tags": [
+        "E041",
+        "直流母线欠压保护",
+        "旧规"
+      ],
+      "base_metric": 65.0,
+      "base_score": 0.96,
+      "exposure_pos": 1,
+      "is_new": false,
+      "window_start": "2026-01-01T00:00:00Z",
+      "window_end": "2027-06-01T00:00:00Z"
+    }
+  ],
+  "restrictions": [
+    {
+      "item_id": "ELV-205",
+      "reason": "UNSAFE_BYPASS_PROHIBITED",
+      "win_start": "2026-01-01T00:00:00Z",
+      "win_end": "2027-01-01T00:00:00Z",
+      "suspended": true
+    }
+  ],
+  "telemetry": [
+    {
+      "item_id": "ELV-201",
+      "value": 55.3,
+      "unit": "degC",
+      "schema_ver": "v2",
+      "sampled_at": "2026-12-01T07:30:00Z",
+      "ingested_at": "2026-12-01T07:35:00Z"
+    },
+    {
+      "item_id": "ELV-204",
+      "value": 57200.0,
+      "unit": "mdegC",
+      "schema_ver": "v1",
+      "sampled_at": "2026-12-01T08:00:00Z",
+      "ingested_at": "2026-12-01T08:04:00Z"
+    },
+    {
+      "item_id": "ELV-201",
+      "value": 81.0,
+      "unit": "degC",
+      "schema_ver": "v2",
+      "sampled_at": "2026-12-02T16:00:00Z",
+      "ingested_at": "2026-12-02T16:05:00Z"
+    }
+  ],
+  "queries": {
+    "normal": {
+      "text": "母线欠压跳闸 变频器",
+      "at": "2026-12-02T10:00:00Z",
+      "zone": "KONE-V3F"
+    },
+    "dirty": {
+      "text": "Ｅ０４１́ 母线欠压跳闸",
+      "at": "2026-12-02T10:00:00Z",
+      "zone": ""
+    },
+    "zero": {
+      "text": "磁悬浮列车超导失超手册",
+      "at": "2026-12-02T10:00:00Z",
+      "zone": ""
+    }
+  }
+}
