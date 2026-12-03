@@ -7,11 +7,13 @@ from elevcode.fault_glossary.contracts import FaultManualParsedQuery
 from elevcode.hoist_safety_filter.contracts import FaultManualVisibilitySnapshot
 from elevcode.triage_sorter.contracts import FaultManualRankingPlan
 from elevcode.dispatch_trace.contracts import FaultManualEditionVector, FaultManualReceiptCheck, DispatchTicket
+from elevcode.fault_glossary.contracts import FaultManualTermRule
 from elevcode.dispatch_trace.ticket_verify import (
     elv_atomic_write_json,
     elv_build_receipt_id,
     elv_compare_editions,
     elv_compute_edition_digest,
+    elv_load_active_lexicon_bind,
 )
 
 
@@ -52,13 +54,14 @@ class FaultManualAuditService:
             elv_tel_g=elv_tel_gen,
         )
         elv_iids = tuple(e.fault_id for e in elv_plan.elv_entries)
+        elv_bind = dict(elv_parsed.elv_lex_bind)
         elv_dig = elv_compute_edition_digest(elv_editions, elv_iids, elv_plan.elv_outcome_code)
         elv_rid = elv_build_receipt_id(elv_at, elv_parsed.fault_query, elv_dig)
         with self._elv_conn:
             self._elv_conn.execute(
                 "INSERT OR REPLACE INTO elv_issued_receipts "
-                "(elv_receipt_id, elv_issued_at, elv_query_text, elv_outcome_code, elv_editions_json, elv_edition_digest, elv_result_ids_json, elv_feedback_cnt) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT elv_feedback_cnt FROM elv_issued_receipts WHERE elv_receipt_id = ?), 0))",
+                "(elv_receipt_id, elv_issued_at, elv_query_text, elv_outcome_code, elv_editions_json, elv_edition_digest, elv_result_ids_json, elv_lex_bind_json, elv_feedback_cnt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT elv_feedback_cnt FROM elv_issued_receipts WHERE elv_receipt_id = ?), 0))",
                 (
                     elv_rid,
                     elv_at,
@@ -67,6 +70,7 @@ class FaultManualAuditService:
                     json.dumps(elv_editions.serialize_elv_editions(), sort_keys=True),
                     elv_dig,
                     json.dumps(list(elv_iids), ensure_ascii=False),
+                    json.dumps({k: list(v) for k, v in elv_bind.items()}, sort_keys=True, ensure_ascii=False),
                     elv_rid,
                 ),
             )
@@ -79,6 +83,7 @@ class FaultManualAuditService:
             elv_edition_digest=elv_dig,
             elv_item_ids=elv_iids,
             elv_feedback_cnt=0,
+            elv_lex_bind=elv_bind,
         )
         if elv_export is not None:
             elv_atomic_write_json(elv_export, elv_slip.serialize_elv_receipt())
@@ -86,7 +91,7 @@ class FaultManualAuditService:
 
     def load_elv_receipt(self, elv_receipt_id: str) -> Optional[DispatchTicket]:
         elv_row = self._elv_conn.execute(
-            "SELECT elv_receipt_id, elv_issued_at, elv_query_text, elv_outcome_code, elv_editions_json, elv_edition_digest, elv_result_ids_json, elv_feedback_cnt "
+            "SELECT elv_receipt_id, elv_issued_at, elv_query_text, elv_outcome_code, elv_editions_json, elv_edition_digest, elv_result_ids_json, elv_feedback_cnt, elv_lex_bind_json "
             "FROM elv_issued_receipts WHERE elv_receipt_id = ?",
             (elv_receipt_id,),
         ).fetchone()
@@ -107,6 +112,7 @@ class FaultManualAuditService:
             elv_edition_digest=elv_row[5],
             elv_item_ids=tuple(json.loads(elv_row[6])),
             elv_feedback_cnt=int(elv_row[7]),
+            elv_lex_bind={k: tuple(v) for k, v in json.loads(elv_row[8] or "{}").items()},
         )
 
     def verify_elv_receipt(self, elv_receipt_id: str) -> FaultManualReceiptCheck:
@@ -114,7 +120,37 @@ class FaultManualAuditService:
         if elv_slip is None:
             return FaultManualReceiptCheck(elv_receipt_id=elv_receipt_id, elv_valid=False, elv_block_reason="ELV_RECEIPT_NOT_FOUND")
         elv_live = self.read_elv_editions()
-        return elv_compare_editions(elv_receipt_id, elv_slip.elv_editions, elv_live)
+        # 始终按回执签发的采用词条重算词典映射；空绑定表示该回执未采用任何别名，
+        # 因而词典任何更新都不影响它（目录/限制/遥测仍按世代严格核验）。
+        elv_live_bind = self._live_lexicon_bind(
+            elv_slip.elv_issued_at, list(elv_slip.elv_lex_bind.keys())
+        )
+        return elv_compare_editions(
+            elv_receipt_id,
+            elv_slip.elv_editions,
+            elv_live,
+            elv_bound_bind=elv_slip.elv_lex_bind,
+            elv_live_bind=elv_live_bind,
+        )
+
+    def _live_lexicon_bind(self, elv_at: str, elv_aliases: list) -> Dict[str, Any]:
+        elv_rules = self._elv_conn.execute(
+            "SELECT elv_rule_id, elv_alias_src, elv_canon_dst, elv_rule_prio, elv_equiv_grp, elv_eff_start, elv_eff_end "
+            "FROM elv_lexicon_rules ORDER BY elv_rule_prio DESC, elv_rule_id ASC"
+        ).fetchall()
+        elv_term_rules = [
+            FaultManualTermRule(
+                elv_rule_id=r[0],
+                elv_alias_src=r[1],
+                elv_canon_dst=r[2],
+                elv_rule_prio=int(r[3]),
+                elv_equiv_grp=r[4],
+                elv_eff_start=r[5],
+                elv_eff_end=r[6],
+            )
+            for r in elv_rules
+        ]
+        return elv_load_active_lexicon_bind(elv_term_rules, elv_at, elv_aliases)
 
     def submit_elv_feedback(self, elv_receipt_id: str, elv_note: str, elv_at: str) -> Dict[str, Any]:
         elv_chk = self.verify_elv_receipt(elv_receipt_id)

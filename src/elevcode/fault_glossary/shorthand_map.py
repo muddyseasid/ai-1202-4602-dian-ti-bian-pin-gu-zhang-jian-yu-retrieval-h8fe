@@ -9,6 +9,8 @@ from elevcode.fault_glossary.contracts import (
 )
 
 _ELV_TOKEN_RE = re.compile(r"[0-9a-zA-Z\u4e00-\u9fff][0-9a-zA-Z\u4e00-\u9fff._/-]*")
+_ELV_NEG_MARK_RE = re.compile(r"(?:\u6392\u9664\u6389|\u6392\u9664|\u4e0d\u662f|\u5e76\u975e|\u4e0d\u8981|\u4e0d\u7b97|\u53d6\u6d88|\u5254\u9664|\u522b\u67e5|\u4e0d\u67e5|\u975e)")
+_ELV_CLAUSE_BREAK_RE = re.compile(r"[\uff0c,\u3002;\uff1b\u3001\s]")
 
 
 def elv_project_nfkc_offsets(fault_query: str) -> Tuple[List[Tuple[int, int]], str, List[str]]:
@@ -110,9 +112,39 @@ def elv_select_best_rules(elv_rules: Sequence[FaultManualTermRule], elv_at: str)
     return elv_chosen
 
 
+def elv_extract_exclusions(
+    elv_norm_txt: str,
+    elv_active_map: Dict[str, FaultManualTermRule],
+) -> Tuple[set, Tuple[str, ...]]:
+    """从规范化口述中识别被否定的简语，返回 (被排除别名集合, 被排除术语集合)。
+
+    只在含有否定标记的分句内判定，避免把"不是那个保护"之外的正向描述也误排除。
+    """
+    elv_alias_keys: set = set()
+    elv_terms: set = set()
+    for elv_clause in elv_norm_txt.split():
+        for elv_sub in _ELV_CLAUSE_BREAK_RE.split(elv_clause):
+            elv_sub = elv_sub.strip()
+            if not elv_sub or not _ELV_NEG_MARK_RE.search(elv_sub):
+                continue
+            elv_body = _ELV_NEG_MARK_RE.sub("", elv_sub).strip()
+            for elv_key, elv_rule in elv_active_map.items():
+                if not elv_key:
+                    continue
+                if elv_key in elv_sub or (elv_body and (elv_body in elv_key or elv_key in elv_body)):
+                    elv_alias_keys.add(elv_key)
+                    elv_terms.add(elv_key)
+                    _, elv_cn, _ = elv_project_nfkc_offsets(elv_rule.elv_canon_dst)
+                    for elv_w in elv_cn.strip().split():
+                        if elv_w:
+                            elv_terms.add(elv_w.lower())
+    return elv_alias_keys, tuple(sorted(elv_terms))
+
+
 def elv_rewrite_with_spans(
     fault_query: str,
     elv_active_map: Dict[str, FaultManualTermRule],
+    elv_excluded_aliases: set | frozenset = frozenset(),
 ) -> Tuple[str, str, List[FaultManualTokenSpan], List[str]]:
     elv_cspans, elv_norm_txt, _ = elv_project_nfkc_offsets(fault_query)
     elv_tok_spans: List[FaultManualTokenSpan] = []
@@ -129,11 +161,18 @@ def elv_rewrite_with_spans(
         elv_surf = fault_query[elv_os:elv_oe]
         elv_tn = elv_m.group(0)
         elv_hit_rule = elv_active_map.get(elv_tn)
+        elv_hit_key = elv_tn if elv_hit_rule is not None else ""
         if elv_hit_rule is None:
             for elv_sk in sorted(elv_active_map, key=lambda k: (-len(k), k)):
                 if elv_sk in elv_tn:
                     elv_hit_rule = elv_active_map[elv_sk]
+                    elv_hit_key = elv_sk
                     break
+        elv_excluded = elv_hit_rule is not None and elv_hit_key in elv_excluded_aliases
+        if elv_excluded:
+            # 被技师明确排除的简语不再改写与扩展，也不参与召回。
+            elv_hit_rule = None
+            elv_hit_key = ""
         if elv_hit_rule is not None:
             _, elv_cn, _ = elv_project_nfkc_offsets(elv_hit_rule.elv_canon_dst)
             elv_rw = elv_cn.strip()
@@ -152,6 +191,9 @@ def elv_rewrite_with_spans(
             )
         )
         elv_parts.append(elv_rw)
+        if elv_excluded:
+            # 排除词保留原样但不进入召回扩展词。
+            continue
         for elv_w in elv_rw.split():
             if elv_w and elv_w not in elv_seen:
                 elv_seen.add(elv_w)
@@ -163,11 +205,75 @@ def elv_rewrite_with_spans(
     return elv_norm_txt, " ".join(elv_parts), elv_tok_spans, elv_exp
 
 
-def elv_merge_dialog_context(elv_cur_terms: List[str], elv_history: List[str]) -> Tuple[str, ...]:
-    elv_extra: List[str] = []
-    for elv_hint in elv_history[:2]:
+def elv_overlap_score(elv_norm_query: str, elv_terms: Sequence[str]) -> int:
+    """衡量当前口述与某条历史口述在字面二元组上的重合度。"""
+    elv_bigrams = {
+        elv_norm_query[i:i + 2]
+        for i in range(max(0, len(elv_norm_query) - 1))
+        if elv_norm_query[i:i + 2].strip()
+    }
+    if not elv_bigrams:
+        return 0
+    elv_score = 0
+    for elv_term in elv_terms:
+        elv_low = elv_term.lower()
+        for elv_bg in elv_bigrams:
+            if elv_bg in elv_low:
+                elv_score += 1
+    return elv_score
+
+
+def elv_merge_dialog_context(
+    elv_cur_norm: str,
+    elv_cur_terms: List[str],
+    elv_history: List[str],
+    elv_active_map: Dict[str, FaultManualTermRule],
+    elv_excluded_terms: Sequence[str] = (),
+) -> Tuple[str, ...]:
+    """从多轮历史中选择与当前口述最相关的一条作为补充线索。
+
+    - 口述本身已含明确业务词时，只补充字面重合度最高的历史（混讲多种故障也只取其一，
+      避免把其他故障的词条一并带入而误召回）。
+    - 口述是"还是那个…"这类指代性短句（无任何词典命中）时，回退到最近一轮口述，
+      让前文补足召回。
+    - 当前口述与历史毫无重合且非指代句时不补充，防止旧线索污染新报修。
+    """
+    elv_excl = {t.lower() for t in elv_excluded_terms}
+
+    elv_has_lex_hit = any(elv_key and elv_key in elv_cur_norm for elv_key in elv_active_map)
+    elv_best_exp: List[str] = []
+    elv_best_score = 0
+    elv_recent_exp: List[str] = []
+    for elv_hint in elv_history:
         elv_clean = elv_hint.strip()
-        if elv_clean and elv_clean not in elv_cur_terms:
-            elv_extra.append(elv_clean)
+        if not elv_clean:
+            continue
+        elv_hnorm, _, _, elv_hexp = elv_rewrite_with_spans(elv_clean, elv_active_map)
+        # 历史口述若整体围绕被技师明确排除的简语展开，则整条线索作废，
+        # 不能借由该历史单独召回已被排除的手册。
+        if any(t in elv_hnorm.lower() for t in elv_excl):
+            continue
+        elv_hexp = [t for t in elv_hexp if t.lower() not in elv_excl]
+        if not elv_hexp:
+            continue
+        elv_recent_exp = elv_hexp
+        elv_score = elv_overlap_score(elv_cur_norm, elv_hexp)
+        if elv_score >= elv_best_score and elv_score > 0:
+            elv_best_score = elv_score
+            elv_best_exp = elv_hexp
+
+    if elv_best_score > 0:
+        elv_source = elv_best_exp
+    elif not elv_has_lex_hit:
+        elv_source = elv_recent_exp
+    else:
+        return ()
+
+    elv_extra: List[str] = []
+    for elv_term in elv_source:
+        if elv_term.lower() in elv_excl:
+            continue
+        if elv_term not in elv_cur_terms:
+            elv_extra.append(elv_term)
     return tuple(elv_extra)
 

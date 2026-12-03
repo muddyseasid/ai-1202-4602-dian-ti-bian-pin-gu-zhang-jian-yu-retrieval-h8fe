@@ -73,6 +73,11 @@ class FaultManualParsedQuery:
     elv_equiv_map: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
     elv_overlaps: Tuple[FaultManualOverlapWarning, ...] = field(default_factory=tuple)
     elv_carryover: Tuple[str, ...] = field(default_factory=tuple)
+    # 当前口述中明确排除（否定）的简语及其标准词，供召回时直接剔除旧线索。
+    elv_excluded: Tuple[str, ...] = field(default_factory=tuple)
+    # 命中的词典别名（规范化后）到 (规则编号, 规范化标准词) 的绑定，
+    # 供派修回执按"实际采用词条"核验，而非按全局词典世代一刀切失效。
+    elv_lex_bind: Dict[str, Tuple[str, str]] = field(default_factory=dict)
 
     def serialize_elv_query(self) -> Dict[str, Any]:
         return {
@@ -85,4 +90,9 @@ class FaultManualParsedQuery:
             "equivalence_classes": {k: list(v) for k, v in self.elv_equiv_map.items()},
             "overlaps": [ow.serialize_elv_overlap() for ow in self.elv_overlaps],
             "context_carryover": list(self.elv_carryover),
+            "excluded_terms": list(self.elv_excluded),
+            "lexicon_bind": {
+                k: {"rule_id": v[0], "canonical": v[1]}
+                for k, v in sorted(self.elv_lex_bind.items())
+            },
         }

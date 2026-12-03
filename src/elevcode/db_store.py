@@ -105,6 +105,7 @@ def _build_elv_schema_statements() -> Tuple[str, ...]:
             elv_editions_json TEXT NOT NULL,
             elv_edition_digest TEXT NOT NULL,
             elv_result_ids_json TEXT NOT NULL,
+            elv_lex_bind_json TEXT NOT NULL DEFAULT '{}',
             elv_feedback_cnt INTEGER NOT NULL DEFAULT 0
         )
         """,
@@ -145,6 +146,15 @@ class HoistWalLedger:
         with self._elv_conn:
             for ddl_sql in _build_elv_schema_statements():
                 self._elv_conn.execute(ddl_sql)
+            # 兼容旧版数据库：回执表新增"采用词条绑定"列后补齐缺列。
+            elv_cols = {
+                row[1]
+                for row in self._elv_conn.execute("PRAGMA table_info(elv_issued_receipts)").fetchall()
+            }
+            if "elv_lex_bind_json" not in elv_cols:
+                self._elv_conn.execute(
+                    "ALTER TABLE elv_issued_receipts ADD COLUMN elv_lex_bind_json TEXT NOT NULL DEFAULT '{}'"
+                )
             for slot_name in ELV_EDITION_SLOTS:
                 self._elv_conn.execute(
                     "INSERT OR IGNORE INTO elv_edition_ledger (elv_domain_slot, elv_generation, elv_updated_at) VALUES (?, ?, ?)",

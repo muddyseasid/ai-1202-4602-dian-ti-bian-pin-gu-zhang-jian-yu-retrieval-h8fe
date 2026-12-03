@@ -1,7 +1,8 @@
 import hashlib
 import math
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
+from elevcode.fault_glossary.contracts import FaultManualTokenSpan
 from elevcode.manual_ledger.contracts import FaultManualCatalogItem
 from elevcode.code_retriever.contracts import FaultManualRecallHit
 from elevcode.sensor_drift_store.contracts import FaultManualResolvedSignal
@@ -21,11 +22,46 @@ def elv_stable_softmax(elv_logits: Sequence[float], elv_temp: float = 1.0) -> Li
     return [v / elv_dn for v in elv_ex]
 
 
+def elv_find_citation(
+    elv_matched: Sequence[str],
+    elv_spans: Optional[Sequence[FaultManualTokenSpan]],
+) -> Optional[FaultManualTokenSpan]:
+    """在一句话原文中定位能精确圈住命中词条的字符区间。
+
+    优先选用带词典规则的跨度（即"生效的高优先规则"实际命中处），
+    同一命中点有多个跨度时取最靠前者；无规则跨度时退回按字面命中定位。
+    """
+    if not elv_spans:
+        return None
+    elv_matched_l = {t.lower() for t in elv_matched}
+    elv_cands: List[FaultManualTokenSpan] = []
+    for elv_sp in elv_spans:
+        if elv_sp.elv_orig_start < 0 or elv_sp.elv_orig_end <= elv_sp.elv_orig_start:
+            continue
+        elv_keys = [elv_sp.elv_normalized.lower()]
+        elv_keys.extend(w.lower() for w in elv_sp.elv_rewritten.split())
+        if elv_matched_l and not any(k in elv_matched_l for k in elv_keys):
+            continue
+        elv_cands.append(elv_sp)
+    if not elv_cands:
+        return None
+    elv_cands.sort(
+        key=lambda sp: (
+            0 if sp.elv_rule_id else 1,
+            sp.elv_orig_start,
+            sp.elv_orig_end,
+        )
+    )
+    return elv_cands[0]
+
+
 def elv_select_entries(
     elv_hits: Sequence[FaultManualRecallHit],
     elv_imap: Dict[str, FaultManualCatalogItem],
     elv_smap: Dict[str, FaultManualResolvedSignal],
     elv_limit: int,
+    elv_spans: Optional[Sequence[FaultManualTokenSpan]] = None,
+    elv_raw_query: str = "",
 ) -> List[FaultManualRankedEntry]:
     elv_sc: List[Tuple[float, FaultManualCatalogItem, FaultManualRecallHit, FaultManualResolvedSignal]] = []
     for elv_hit in elv_hits:
@@ -39,6 +75,14 @@ def elv_select_entries(
     elv_res: List[FaultManualRankedEntry] = []
     for elv_idx, (elv_val, fault_entry, elv_hit, elv_sig) in enumerate(elv_sc[:elv_limit]):
         elv_rsn = "ELV_RELAXED_RANKED" if elv_hit.elv_tier > 0 else "ELV_DIRECT_RANKED"
+        elv_cite = elv_find_citation(elv_hit.elv_matched, elv_spans)
+        elv_quote = ""
+        elv_qs = -1
+        elv_qe = -1
+        if elv_cite is not None and elv_raw_query:
+            elv_quote = elv_raw_query[elv_cite.elv_orig_start:elv_cite.elv_orig_end]
+            elv_qs = elv_cite.elv_orig_start
+            elv_qe = elv_cite.elv_orig_end
         elv_res.append(
             FaultManualRankedEntry(
                 fault_id=fault_entry.fault_id,
@@ -50,6 +94,9 @@ def elv_select_entries(
                 elv_sig_src=elv_sig.elv_src_kind,
                 elv_fb_reason=elv_sig.elv_fb_reason,
                 elv_dec_reason=elv_rsn,
+                elv_quote=elv_quote,
+                elv_qstart=elv_qs,
+                elv_qend=elv_qe,
             )
         )
     return elv_res

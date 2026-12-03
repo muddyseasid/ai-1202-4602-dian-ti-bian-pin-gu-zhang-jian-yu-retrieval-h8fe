@@ -96,14 +96,15 @@ class TestFaultManualEndToEnd(unittest.TestCase):
         self.assertEqual(st_v1, 200)
         self.assertTrue(v1["valid"])
 
+        # 词典改判回执实际采用的"母线欠压跳闸"映射，旧单随即失效。
         self._http(
             "POST",
             "/api/v1/lexicon",
             {
                 "rule_id": "L-E2E-01",
-                "source": "联调别名",
-                "canonical": "联调规范词",
-                "priority": 15,
+                "source": "母线欠压跳闸",
+                "canonical": "E012 主回路接触器粘连",
+                "priority": 30,
                 "equiv_group": "e2e-grp",
                 "at": "2026-12-02T11:10:00Z",
             },
@@ -111,6 +112,32 @@ class TestFaultManualEndToEnd(unittest.TestCase):
         st_fb, fb = self._http("POST", f"/api/v1/receipts/{rid}/feedback", {"note": "stale", "at": "2026-12-02T11:11:00Z"})
         self.assertEqual(st_fb, 409)
         self.assertFalse(fb["check"]["valid"])
+        self.assertIn("lexicon", fb["check"]["mismatched_slots"])
+
+    def test_http_unrelated_lexicon_update_keeps_receipt_valid(self) -> None:
+        st, qr = self._http("POST", "/api/v1/faults", {'text': '母线欠压跳闸 变频器', 'at': '2026-12-02T10:00:00Z', 'zone': 'KONE-V3F'})
+        self.assertEqual(st, 200)
+        rid = qr["receipt"]["receipt_id"]
+
+        # 新增无关词条只推进词典世代，不触碰回执采用过的映射，旧单仍可核验。
+        self._http(
+            "POST",
+            "/api/v1/lexicon",
+            {
+                "rule_id": "L-E2E-UNREL",
+                "source": "联调别名",
+                "canonical": "联调规范词",
+                "priority": 15,
+                "equiv_group": "e2e-grp",
+                "at": "2026-12-02T11:10:00Z",
+            },
+        )
+        st_v2, v2 = self._http("GET", f"/api/v1/receipts/{rid}")
+        self.assertEqual(st_v2, 200)
+        self.assertTrue(v2["valid"])
+        st_fb, fb = self._http("POST", f"/api/v1/receipts/{rid}/feedback", {"note": "ok", "at": "2026-12-02T11:11:00Z"})
+        self.assertEqual(st_fb, 200)
+        self.assertTrue(fb["accepted"])
 
     def test_http_restriction_survives_restore(self) -> None:
         rows = [{'item_id': 'ELV-206', 'title': 'E041 直流母线欠压保护 预充电阻检查', 'zone': 'KONE-V3F', 'code': 'E041-PRE', 'tags': ['E041', '直流母线欠压保护', '预充电阻', '变频器'], 'base_metric': 52.0, 'base_score': 0.89, 'exposure_pos': 2, 'is_new': True, 'window_start': '2026-01-01T00:00:00Z', 'window_end': '2027-06-01T00:00:00Z'}]
@@ -187,6 +214,44 @@ class TestFaultManualEndToEnd(unittest.TestCase):
         self.assertEqual(st404, 404)
         st400, _ = self._http("POST", "/api/v1/catalog/stage", {"batch_id": "bad", "rows": "not-a-list"})
         self.assertEqual(st400, 400)
+
+    def test_http_pronoun_carryover_and_citation(self) -> None:
+        st, qr = self._http(
+            "POST",
+            "/api/v1/faults",
+            {'text': '还是那个保护', 'at': '2026-12-02T10:00:00Z', 'zone': 'KONE-V3F', 'history': ['母线欠压跳闸 变频器']},
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("母线欠压跳闸", qr["query_analysis"]["context_carryover"])
+        self.assertGreaterEqual(len(qr["manual_entries"]), 1)
+
+        st2, qr2 = self._http(
+            "POST",
+            "/api/v1/faults",
+            {'text': 'Ｅ０４１́ 母线欠压跳闸', 'at': '2026-12-02T10:00:00Z', 'zone': 'KONE-V3F'},
+        )
+        self.assertEqual(st2, 200)
+        top = qr2["manual_entries"][0]
+        self.assertIn("citation", top)
+        quote = top["citation"]["quote"]
+        self.assertEqual(qr2["query_analysis"]["raw_text"][top["citation"]["start"]:top["citation"]["end"]], quote)
+        self.assertIn(quote, "Ｅ０４１́ 母线欠压跳闸")
+
+    def test_http_exclusion_withdraws_old_lead(self) -> None:
+        st, qr = self._http(
+            "POST",
+            "/api/v1/faults",
+            {
+                'text': '排除门锁抖动急停，母线欠压跳闸',
+                'at': '2026-12-02T10:00:00Z',
+                'zone': 'KONE-V3F',
+                'history': ['门锁抖动急停 厅门安全回路'],
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("门锁抖动急停", qr["query_analysis"]["excluded_terms"])
+        self.assertEqual(qr["query_analysis"]["context_carryover"], [])
+        self.assertNotIn("E027", " ".join(e["title"] for e in qr["manual_entries"]))
 
 
 if __name__ == "__main__":

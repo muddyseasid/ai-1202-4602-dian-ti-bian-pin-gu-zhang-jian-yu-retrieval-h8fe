@@ -5,7 +5,9 @@ from elevcode.fault_glossary.contracts import FaultManualParsedQuery, FaultManua
 from elevcode.fault_glossary.shorthand_map import (
     elv_build_equivalence_classes,
     elv_detect_rule_overlaps,
+    elv_extract_exclusions,
     elv_merge_dialog_context,
+    elv_project_nfkc_offsets,
     elv_rewrite_with_spans,
     elv_select_best_rules,
 )
@@ -85,12 +87,34 @@ class FaultManualLexiconService:
         elv_rules = self.list_elv_rules()
         elv_amap = elv_select_best_rules(elv_rules, elv_at)
         elv_ntxt, elv_rtxt, elv_sp, elv_exp = elv_rewrite_with_spans(fault_query, elv_amap)
-        elv_carry = elv_merge_dialog_context(elv_exp, list(elv_history or ()))
+        elv_excl_alias, elv_excl_terms = elv_extract_exclusions(elv_ntxt, elv_amap)
+        if elv_excl_alias:
+            elv_ntxt, elv_rtxt, elv_sp, elv_exp = elv_rewrite_with_spans(
+                fault_query, elv_amap, elv_excl_alias
+            )
+        elv_carry = elv_merge_dialog_context(
+            elv_ntxt, elv_exp, list(elv_history or ()), elv_amap, elv_excl_terms
+        )
         for elv_ct in elv_carry:
             if elv_ct not in elv_exp:
                 elv_exp.append(elv_ct)
         elv_eq = elv_build_equivalence_classes(elv_rules)
         elv_ovs = elv_detect_rule_overlaps(elv_rules)
+        elv_bind = {}
+        for elv_spn in elv_sp:
+            if elv_spn.elv_rule_id:
+                elv_rule = next(
+                    (r for r in elv_rules if r.elv_rule_id == elv_spn.elv_rule_id),
+                    None,
+                )
+                if elv_rule is not None:
+                    # 以规则别名的规范化键（即召回时实际命中的词条）绑定，
+                    # 保证核验时用同一键重算，不会因整词包含别名而误判。
+                    _, elv_alias_norm, _ = elv_project_nfkc_offsets(elv_rule.elv_alias_src)
+                    elv_bind[elv_alias_norm.strip()] = (
+                        elv_rule.elv_rule_id,
+                        elv_rule.elv_canon_dst,
+                    )
         return FaultManualParsedQuery(
             fault_query=fault_query,
             elv_norm_query=elv_ntxt,
@@ -101,4 +125,6 @@ class FaultManualLexiconService:
             elv_equiv_map=elv_eq,
             elv_overlaps=tuple(elv_ovs),
             elv_carryover=elv_carry,
+            elv_excluded=elv_excl_terms,
+            elv_lex_bind=elv_bind,
         )

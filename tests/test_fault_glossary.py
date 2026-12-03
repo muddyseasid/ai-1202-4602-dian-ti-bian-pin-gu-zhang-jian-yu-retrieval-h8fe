@@ -106,6 +106,52 @@ class TestFaultManualLexicon(unittest.TestCase):
                 "2026-12-02T10:00:00Z",
             )
 
+    def test_pronoun_carryover_recalls_from_prior_turn(self) -> None:
+        """指代性短句"还是那个…"由前一轮口述补足召回词条。"""
+        parsed = self.svc.parse_elv_request(
+            "还是那个保护",
+            "2026-12-02T10:00:00Z",
+            ["母线欠压跳闸 变频器"],
+        )
+        self.assertIn("母线欠压跳闸", parsed.elv_carryover)
+        self.assertIn("变频器", parsed.elv_carryover)
+        self.assertIn("母线欠压跳闸", parsed.elv_terms)
+
+    def test_mixed_history_picks_single_relevant_turn(self) -> None:
+        """混讲多种故障时，只补充与当前口述最相关的一条历史，避免错召回他故障。"""
+        parsed = self.svc.parse_elv_request(
+            "母线欠压跳闸 变频器",
+            "2026-12-02T10:00:00Z",
+            ["门锁抖动急停 厅门安全回路", "溜梯编码器丢脉"],
+        )
+        self.assertEqual(parsed.elv_carryover, ())
+        self.assertNotIn("厅门安全回路瞬断", parsed.elv_terms)
+        self.assertNotIn("旋转编码器断线检出", parsed.elv_terms)
+
+    def test_exclusion_withdraws_old_lead(self) -> None:
+        """改口排除门锁抖动后，由旧线索单独召回的手册退出候选。"""
+        parsed = self.svc.parse_elv_request(
+            "排除门锁抖动急停，母线欠压跳闸",
+            "2026-12-02T10:00:00Z",
+            ["门锁抖动急停 厅门安全回路"],
+        )
+        self.assertIn("门锁抖动急停", parsed.elv_excluded)
+        self.assertIn("厅门安全回路瞬断", parsed.elv_excluded)
+        self.assertEqual(parsed.elv_carryover, ())
+        self.assertNotIn("厅门安全回路瞬断", parsed.elv_terms)
+        self.assertNotIn("厅门安全回路", parsed.elv_terms)
+
+    def test_unicode_hit_span_circles_matched_surface(self) -> None:
+        """带音标的全角简语能命中规则，且跨度精确圈住原话中的命中字。"""
+        raw = "Ｅ０４１́ 母线欠压跳闸"
+        parsed = self.svc.parse_elv_request(raw, "2026-12-02T10:00:00Z")
+        hit_spans = [sp for sp in parsed.elv_spans if sp.elv_rule_id == "E-01"]
+        self.assertEqual(len(hit_spans), 1)
+        sp = hit_spans[0]
+        self.assertEqual(raw[sp.elv_orig_start:sp.elv_orig_end], "母线欠压跳闸")
+        self.assertEqual(sp.elv_normalized, "母线欠压跳闸")
+        self.assertIn("母线欠压跳闸", parsed.elv_lex_bind)
+
 
 if __name__ == "__main__":
     unittest.main()

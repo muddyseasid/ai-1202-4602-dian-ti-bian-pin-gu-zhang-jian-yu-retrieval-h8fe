@@ -28,6 +28,9 @@ class DispatchTicket:
     elv_edition_digest: str
     elv_item_ids: Tuple[str, ...] = field(default_factory=tuple)
     elv_feedback_cnt: int = 0
+    # 签发时实际采用的词典绑定：规范化别名 -> (规则编号, 标准词)。
+    # 回执核验只对"采用过的词条"检查其映射是否改判，未采用的词条更新不使旧单失效。
+    elv_lex_bind: Dict[str, Tuple[str, str]] = field(default_factory=dict)
 
     def serialize_elv_receipt(self) -> Dict[str, Any]:
         return {
@@ -39,6 +42,10 @@ class DispatchTicket:
             "edition_digest": self.elv_edition_digest,
             "item_ids": list(self.elv_item_ids),
             "feedback_count": self.elv_feedback_cnt,
+            "lexicon_bind": {
+                k: {"rule_id": v[0], "canonical": v[1]}
+                for k, v in sorted(self.elv_lex_bind.items())
+            },
         }
 
 

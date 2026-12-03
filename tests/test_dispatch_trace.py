@@ -63,14 +63,14 @@ class TestFaultManualAudit(unittest.TestCase):
             reopened.close()
 
     def test_stale_receipt_rejected_after_mutation(self) -> None:
-        """TRAP-35: 上游词典变更推进世代后，沿用旧回执提交反馈立即触发陈旧异常。"""
+        """TRAP-35: 词典改判回执采用的故障码后，沿用旧回执提交反馈立即触发陈旧异常。"""
         slip = self._issue_sample()
         self.lex.upsert_elv_rule(
             {
                 "rule_id": "L-MUT-01",
-                "source": "变更验证词",
-                "canonical": "新版标准词",
-                "priority": 12,
+                "source": "母线欠压跳闸",
+                "canonical": "E012 主回路接触器粘连",
+                "priority": 30,
                 "equiv_group": "grp-mut",
                 "eff_start": "2026-01-01T00:00:00Z",
                 "eff_end": "2027-01-01T00:00:00Z",
@@ -82,6 +82,27 @@ class TestFaultManualAudit(unittest.TestCase):
         self.assertIn("lexicon", chk.elv_mismatched)
         with self.assertRaises(FaultManualStaleReceiptError):
             self.svc.submit_elv_feedback(slip.elv_receipt_id, "stale-note", "2026-12-02T10:35:00Z")
+
+    def test_unrelated_lexicon_update_keeps_receipt_valid(self) -> None:
+        """词典新增未采用词条只推进世代，不使采用旧故障码的回执失效。"""
+        slip = self._issue_sample()
+        self.lex.upsert_elv_rule(
+            {
+                "rule_id": "L-UNREL-01",
+                "source": "无关新增简语",
+                "canonical": "无关标准词条",
+                "priority": 12,
+                "equiv_group": "grp-unrel",
+                "eff_start": "2026-01-01T00:00:00Z",
+                "eff_end": "2027-01-01T00:00:00Z",
+            },
+            "2026-12-02T10:30:00Z",
+        )
+        chk = self.svc.verify_elv_receipt(slip.elv_receipt_id)
+        self.assertTrue(chk.elv_valid)
+        self.assertNotIn("lexicon", chk.elv_mismatched)
+        res = self.svc.submit_elv_feedback(slip.elv_receipt_id, "confirm_ok", "2026-12-02T10:35:00Z")
+        self.assertTrue(res["accepted"])
 
     def test_edition_vector_propagation(self) -> None:
         """TRAP-53: 限制项更新推进 restriction 世代并反映在四维版本向量中。"""

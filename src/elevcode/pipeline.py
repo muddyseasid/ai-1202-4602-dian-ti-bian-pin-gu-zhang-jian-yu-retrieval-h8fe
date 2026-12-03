@@ -88,6 +88,8 @@ class FaultTriagePipeline:
                 subject_id,
                 layer,
                 at,
+                elv_spans=parsed.elv_spans,
+                elv_raw_query=parsed.fault_query,
             )
             slip = self.elv_audit.issue_elv_receipt(
                 parsed,
